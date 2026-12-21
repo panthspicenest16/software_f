@@ -1,5 +1,6 @@
 import { Product } from "../models/Product.js";
 import { Sale } from "../models/Sale.js";
+import { Expense } from "../models/Expense.js";
 
 const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -127,11 +128,18 @@ export async function getReport(req, res) {
   const startDate = new Date(`${start}T00:00:00.000`);
   const endDate = new Date(`${end}T23:59:59.999`);
 
-  const sales = await Sale.find({
-    createdAt: { $gte: startDate, $lte: endDate },
-  })
-    .sort({ createdAt: -1 })
-    .lean();
+  const [sales, expenses] = await Promise.all([
+    Sale.find({
+      createdAt: { $gte: startDate, $lte: endDate },
+    })
+      .sort({ createdAt: -1 })
+      .lean(),
+    Expense.find({
+      expenseDate: { $gte: start, $lte: end },
+    })
+      .sort({ expenseDate: -1, createdAt: -1 })
+      .lean(),
+  ]);
 
   const summary = {
     billCount: sales.length,
@@ -140,6 +148,8 @@ export async function getReport(req, res) {
     totalMrpDiscount: 0,
     netSales: 0,
     totalCost: 0,
+    salesProfit: 0,
+    totalExpense: 0,
     totalProfit: 0,
     cashSales: 0,
     onlineSales: 0,
@@ -149,23 +159,7 @@ export async function getReport(req, res) {
 
   const dailyMap = new Map();
 
-  for (const s of sales) {
-    summary.grossSales = round2(summary.grossSales + s.subtotal);
-    summary.totalDiscount = round2(summary.totalDiscount + s.discountAmount);
-    summary.totalMrpDiscount = round2(summary.totalMrpDiscount + (s.mrpDiscountTotal || 0));
-    summary.netSales = round2(summary.netSales + s.total);
-    summary.totalCost = round2(summary.totalCost + s.totalCost);
-    summary.totalProfit = round2(summary.totalProfit + s.profit);
-
-    if (s.paymentMode === "cash") {
-      summary.cashSales = round2(summary.cashSales + s.total);
-      summary.cashBills += 1;
-    } else {
-      summary.onlineSales = round2(summary.onlineSales + s.total);
-      summary.onlineBills += 1;
-    }
-
-    const dayKey = localDateStr(new Date(s.createdAt));
+  const ensureDay = (dayKey) => {
     if (!dailyMap.has(dayKey)) {
       dailyMap.set(dayKey, {
         day: dayKey,
@@ -175,22 +169,56 @@ export async function getReport(req, res) {
         totalDiscount: 0,
         netSales: 0,
         totalCost: 0,
+        salesProfit: 0,
+        totalExpense: 0,
         totalProfit: 0,
       });
     }
-    const d = dailyMap.get(dayKey);
+    return dailyMap.get(dayKey);
+  };
+
+  for (const s of sales) {
+    summary.grossSales = round2(summary.grossSales + s.subtotal);
+    summary.totalDiscount = round2(summary.totalDiscount + s.discountAmount);
+    summary.totalMrpDiscount = round2(summary.totalMrpDiscount + (s.mrpDiscountTotal || 0));
+    summary.netSales = round2(summary.netSales + s.total);
+    summary.totalCost = round2(summary.totalCost + s.totalCost);
+    summary.salesProfit = round2(summary.salesProfit + s.profit);
+
+    if (s.paymentMode === "cash") {
+      summary.cashSales = round2(summary.cashSales + s.total);
+      summary.cashBills += 1;
+    } else {
+      summary.onlineSales = round2(summary.onlineSales + s.total);
+      summary.onlineBills += 1;
+    }
+
+    const d = ensureDay(localDateStr(new Date(s.createdAt)));
     d.billCount += 1;
     if (s.paymentMode === "cash") d.cashSales = round2(d.cashSales + s.total);
     else d.onlineSales = round2(d.onlineSales + s.total);
     d.totalDiscount = round2(d.totalDiscount + s.discountAmount);
     d.netSales = round2(d.netSales + s.total);
     d.totalCost = round2(d.totalCost + s.totalCost);
-    d.totalProfit = round2(d.totalProfit + s.profit);
+    d.salesProfit = round2(d.salesProfit + s.profit);
   }
 
-  const daily = Array.from(dailyMap.values()).sort((a, b) => (a.day < b.day ? 1 : -1));
+  for (const exp of expenses) {
+    summary.totalExpense = round2(summary.totalExpense + exp.amount);
+    const d = ensureDay(exp.expenseDate);
+    d.totalExpense = round2(d.totalExpense + exp.amount);
+  }
 
-  res.json({ startDate: start, endDate: end, summary, daily, sales });
+  summary.totalProfit = round2(summary.salesProfit - summary.totalExpense);
+
+  const daily = Array.from(dailyMap.values())
+    .map((d) => ({
+      ...d,
+      totalProfit: round2(d.salesProfit - d.totalExpense),
+    }))
+    .sort((a, b) => (a.day < b.day ? 1 : -1));
+
+  res.json({ startDate: start, endDate: end, summary, daily, sales, expenses });
 }
 
 export async function deleteSale(req, res) {

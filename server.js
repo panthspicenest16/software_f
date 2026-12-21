@@ -5,6 +5,7 @@ import mongoose from "mongoose";
 import { connectDB } from "./config/db.js";
 import productRoutes from "./routes/productRoutes.js";
 import saleRoutes from "./routes/saleRoutes.js";
+import expenseRoutes from "./routes/expenseRoutes.js";
 
 const app = express();
 const PORT = Number(process.env.PORT) || 5000;
@@ -25,6 +26,7 @@ app.use("/api", (_req, res, next) => {
 
 app.use("/api/products", productRoutes);
 app.use("/api/sales", saleRoutes);
+app.use("/api/expenses", expenseRoutes);
 
 app.use((err, _req, res, _next) => {
   console.error(err);
