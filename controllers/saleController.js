@@ -2,7 +2,9 @@ import mongoose from "mongoose";
 import { Product } from "../models/Product.js";
 import { Sale } from "../models/Sale.js";
 import { Expense } from "../models/Expense.js";
+import { StockHistory } from "../models/StockHistory.js";
 import {
+  istDateStr,
   istDayRange,
   computeLineItem,
   calculateSaleTotals,
@@ -84,7 +86,7 @@ export async function createSale(req, res) {
           : "One of the products was not found";
         throw Object.assign(new Error(msg), { statusCode: 400 });
       }
-      deducted.push({ pid, qty });
+      deducted.push({ pid, qty, prevStock: prod.stock });
       resolvedItems.push(computeLineItem(prod, qty));
     }
 
@@ -124,6 +126,26 @@ export async function createSale(req, res) {
         }
         throw createErr;
       }
+    }
+
+    if (sale && resolvedItems.length > 0) {
+      const saleDate = istDateStr(sale.createdAt || new Date());
+      const prevByPid = new Map(deducted.map((d) => [String(d.pid), d.prevStock]));
+      await StockHistory.insertMany(
+        resolvedItems.map((item) => {
+          const prevStock = prevByPid.get(String(item.productId)) ?? item.qty;
+          return {
+            productId: item.productId,
+            productName: item.productName,
+            unit: item.unit,
+            change: -item.qty,
+            previousStock: prevStock,
+            newStock: prevStock - item.qty,
+            reason: `Sale #${sale.billNo}`,
+            date: saleDate,
+          };
+        })
+      );
     }
 
     res.status(201).json({ sale });
@@ -167,9 +189,26 @@ export async function deleteSale(req, res) {
     return res.status(404).json({ error: "Sale not found" });
   }
 
+  const todayStr = istDateStr();
   for (const item of sale.items) {
     if (item.productId) {
-      await Product.updateOne({ _id: item.productId }, { $inc: { stock: item.qty } });
+      const updatedProd = await Product.findByIdAndUpdate(
+        item.productId,
+        { $inc: { stock: item.qty } },
+        { new: true }
+      );
+      if (updatedProd) {
+        await StockHistory.create({
+          productId: updatedProd._id,
+          productName: updatedProd.name,
+          unit: updatedProd.unit,
+          change: item.qty,
+          previousStock: updatedProd.stock - item.qty,
+          newStock: updatedProd.stock,
+          reason: `Bill #${sale.billNo} Deleted`,
+          date: todayStr,
+        });
+      }
     }
   }
 

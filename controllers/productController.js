@@ -1,10 +1,25 @@
 import mongoose from "mongoose";
 import { Product } from "../models/Product.js";
-import { round2 } from "../utils/accounting.js";
+import { StockHistory } from "../models/StockHistory.js";
+import { round2, istDateStr } from "../utils/accounting.js";
 
 export async function listProducts(req, res) {
   const products = await Product.find().sort({ name: 1 }).collation({ locale: "en", strength: 2 });
   res.json({ products });
+}
+
+export async function getStockHistory(req, res) {
+  const { id } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    return res.status(400).json({ error: "Invalid product ID" });
+  }
+
+  const history = await StockHistory.find({ productId: id })
+    .sort({ createdAt: -1 })
+    .limit(200)
+    .lean();
+
+  res.json({ history });
 }
 
 export async function createProduct(req, res) {
@@ -40,6 +55,20 @@ export async function createProduct(req, res) {
     stock: parsedStock,
     image: typeof image === "string" ? image.trim() : "",
   });
+
+  if (parsedStock > 0) {
+    await StockHistory.create({
+      productId: product._id,
+      productName: product.name,
+      unit: product.unit,
+      change: parsedStock,
+      previousStock: 0,
+      newStock: parsedStock,
+      reason: "Opening Stock",
+      date: istDateStr(),
+    });
+  }
+
   res.status(201).json({ product });
 }
 
@@ -55,6 +84,8 @@ export async function updateProduct(req, res) {
   if (!existing) {
     return res.status(404).json({ error: "Product not found" });
   }
+
+  const prevStock = existing.stock;
 
   if (name !== undefined) {
     if (!String(name).trim()) return res.status(400).json({ error: "Product name cannot be empty" });
@@ -90,6 +121,20 @@ export async function updateProduct(req, res) {
   }
 
   await existing.save();
+
+  if (existing.stock !== prevStock) {
+    await StockHistory.create({
+      productId: existing._id,
+      productName: existing.name,
+      unit: existing.unit,
+      change: existing.stock - prevStock,
+      previousStock: prevStock,
+      newStock: existing.stock,
+      reason: "Manual Edit",
+      date: istDateStr(),
+    });
+  }
+
   res.json({ product: existing });
 }
 
@@ -113,6 +158,17 @@ export async function adjustStock(req, res) {
     if (!exists) return res.status(404).json({ error: "Product not found" });
     return res.status(400).json({ error: "Stock cannot go below 0" });
   }
+
+  await StockHistory.create({
+    productId: product._id,
+    productName: product.name,
+    unit: product.unit,
+    change: delta,
+    previousStock: product.stock - delta,
+    newStock: product.stock,
+    reason: delta > 0 ? "Stock Added" : "Stock Reduced",
+    date: istDateStr(),
+  });
 
   res.json({ product });
 }

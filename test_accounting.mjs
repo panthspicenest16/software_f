@@ -11,6 +11,7 @@ import {
 import { Product } from "./models/Product.js";
 import { Sale } from "./models/Sale.js";
 import { Expense } from "./models/Expense.js";
+import { StockHistory } from "./models/StockHistory.js";
 import { createSale, deleteSale } from "./controllers/saleController.js";
 import { createExpense } from "./controllers/expenseController.js";
 
@@ -147,12 +148,15 @@ assert.equal(report.daily[1].totalProfit, -200);
 const orig = {
   prodFindOneAndUpdate: Product.findOneAndUpdate,
   prodFindById: Product.findById,
+  prodFindByIdAndUpdate: Product.findByIdAndUpdate,
   prodUpdateOne: Product.updateOne,
   saleFindOne: Sale.findOne,
   saleCreate: Sale.create,
   saleFindByIdAndDelete: Sale.findByIdAndDelete,
   expFindOne: Expense.findOne,
   expCreate: Expense.create,
+  histCreate: StockHistory.create,
+  histInsertMany: StockHistory.insertMany,
 };
 
 try {
@@ -165,6 +169,7 @@ try {
   ]);
   const salesStore = [];
   const expenseStore = [];
+  const historyStore = [];
 
   Product.findOneAndUpdate = async (query, update) => {
     const p = products.get(String(query._id));
@@ -176,10 +181,24 @@ try {
     return snapshot;
   };
   Product.findById = async (id) => products.get(String(id)) || null;
+  Product.findByIdAndUpdate = async (id, update) => {
+    const p = products.get(String(id));
+    if (!p) return null;
+    p.stock += update.$inc.stock;
+    return { ...p };
+  };
   Product.updateOne = async (query, update) => {
     const p = products.get(String(query._id));
     if (p) p.stock += update.$inc.stock;
     return { acknowledged: true };
+  };
+  StockHistory.create = async (doc) => {
+    historyStore.push(doc);
+    return doc;
+  };
+  StockHistory.insertMany = async (docs) => {
+    historyStore.push(...docs);
+    return docs;
   };
 
   Sale.findOne = (query) => {
@@ -284,6 +303,15 @@ try {
   const statuses = [del1.statusCode, del2.statusCode].sort();
   assert.deepEqual(statuses, [200, 404], "only one concurrent delete should succeed");
   assert.equal(products.get(id1).stock, 5, "stock must be restored exactly once");
+  assert.equal(historyStore.length, 2, "sale and deleteSale should each record 1 stock history entry");
+  assert.equal(historyStore[0].reason, "Sale #1");
+  assert.equal(historyStore[0].change, -2);
+  assert.equal(historyStore[0].previousStock, 5);
+  assert.equal(historyStore[0].newStock, 3);
+  assert.equal(historyStore[1].reason, "Bill #1 Deleted");
+  assert.equal(historyStore[1].change, 2);
+  assert.equal(historyStore[1].previousStock, 3);
+  assert.equal(historyStore[1].newStock, 5);
 
   // 6d. Offline expense with clientId + createdAt and idempotent retry
   const expRes1 = mockRes();
@@ -318,12 +346,15 @@ try {
 } finally {
   Product.findOneAndUpdate = orig.prodFindOneAndUpdate;
   Product.findById = orig.prodFindById;
+  Product.findByIdAndUpdate = orig.prodFindByIdAndUpdate;
   Product.updateOne = orig.prodUpdateOne;
   Sale.findOne = orig.saleFindOne;
   Sale.create = orig.saleCreate;
   Sale.findByIdAndDelete = orig.saleFindByIdAndDelete;
   Expense.findOne = orig.expFindOne;
   Expense.create = orig.expCreate;
+  StockHistory.create = orig.histCreate;
+  StockHistory.insertMany = orig.histInsertMany;
 }
 
 console.log("All backend accounting, timezone, stock, and offline-sync tests passed!");
