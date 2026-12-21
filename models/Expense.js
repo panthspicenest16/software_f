@@ -7,6 +7,11 @@ const expenseSchema = new mongoose.Schema(
       required: [true, "Expense title is required"],
       trim: true,
     },
+    clientId: {
+      type: String,
+      trim: true,
+      default: undefined,
+    },
     category: {
       type: String,
       default: "General",
@@ -35,5 +40,7 @@ const expenseSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+expenseSchema.index({ clientId: 1 }, { unique: true, sparse: true });
 
 export const Expense = mongoose.model("Expense", expenseSchema);

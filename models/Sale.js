@@ -27,6 +27,11 @@ const saleSchema = new mongoose.Schema(
       required: true,
       unique: true,
     },
+    clientId: {
+      type: String,
+      trim: true,
+      default: undefined,
+    },
     paymentMode: {
       type: String,
       enum: ["cash", "online"],
@@ -53,5 +58,6 @@ const saleSchema = new mongoose.Schema(
 );
 
 saleSchema.index({ createdAt: -1 });
+saleSchema.index({ clientId: 1 }, { unique: true, sparse: true });
 
 export const Sale = mongoose.model("Sale", saleSchema);

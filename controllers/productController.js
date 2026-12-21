@@ -1,4 +1,6 @@
+import mongoose from "mongoose";
 import { Product } from "../models/Product.js";
+import { round2 } from "../utils/accounting.js";
 
 export async function listProducts(req, res) {
   const products = await Product.find().sort({ name: 1 }).collation({ locale: "en", strength: 2 });
@@ -11,13 +13,16 @@ export async function createProduct(req, res) {
     return res.status(400).json({ error: "Product name and unit are required" });
   }
   const parsedSell = Number(sellPrice);
-  const parsedCost = Number(costPrice || 0);
-  const parsedMrp = mrp !== undefined && mrp !== "" ? Number(mrp) : parsedSell;
-  const parsedStock = Math.floor(Number(stock || 0));
+  const parsedCost = costPrice === "" || costPrice === null ? 0 : Number(costPrice);
+  const parsedMrp = mrp !== undefined && mrp !== "" && mrp !== null ? Number(mrp) : parsedSell;
+  const rawStock = stock === "" || stock === null ? 0 : Number(stock);
+  const parsedStock = Number.isFinite(rawStock) ? Math.floor(rawStock) : NaN;
 
   if (
-    Number.isNaN(parsedSell) ||
-    Number.isNaN(parsedMrp) ||
+    !Number.isFinite(parsedSell) ||
+    !Number.isFinite(parsedCost) ||
+    !Number.isFinite(parsedMrp) ||
+    !Number.isFinite(parsedStock) ||
     parsedSell < 0 ||
     parsedCost < 0 ||
     parsedMrp < 0 ||
@@ -29,9 +34,9 @@ export async function createProduct(req, res) {
   const product = await Product.create({
     name: name.trim(),
     unit: unit.trim(),
-    costPrice: Math.round(parsedCost * 100) / 100,
-    mrp: Math.round(parsedMrp * 100) / 100,
-    sellPrice: Math.round(parsedSell * 100) / 100,
+    costPrice: round2(parsedCost),
+    mrp: round2(parsedMrp),
+    sellPrice: round2(parsedSell),
     stock: parsedStock,
     image: typeof image === "string" ? image.trim() : "",
   });
@@ -40,6 +45,10 @@ export async function createProduct(req, res) {
 
 export async function updateProduct(req, res) {
   const { id } = req.params;
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    return res.status(400).json({ error: "Invalid product ID" });
+  }
+
   const { name, unit, costPrice, mrp, sellPrice, stock, image } = req.body;
 
   const existing = await Product.findById(id);
@@ -57,22 +66,23 @@ export async function updateProduct(req, res) {
   }
   if (costPrice !== undefined) {
     const val = Number(costPrice);
-    if (Number.isNaN(val) || val < 0) return res.status(400).json({ error: "Invalid cost price" });
-    existing.costPrice = Math.round(val * 100) / 100;
+    if (!Number.isFinite(val) || val < 0) return res.status(400).json({ error: "Invalid cost price" });
+    existing.costPrice = round2(val);
   }
   if (mrp !== undefined) {
     const val = Number(mrp);
-    if (Number.isNaN(val) || val < 0) return res.status(400).json({ error: "Invalid MRP" });
-    existing.mrp = Math.round(val * 100) / 100;
+    if (!Number.isFinite(val) || val < 0) return res.status(400).json({ error: "Invalid MRP" });
+    existing.mrp = round2(val);
   }
   if (sellPrice !== undefined) {
     const val = Number(sellPrice);
-    if (Number.isNaN(val) || val < 0) return res.status(400).json({ error: "Invalid selling price" });
-    existing.sellPrice = Math.round(val * 100) / 100;
+    if (!Number.isFinite(val) || val < 0) return res.status(400).json({ error: "Invalid selling price" });
+    existing.sellPrice = round2(val);
   }
   if (stock !== undefined) {
-    const val = Math.floor(Number(stock));
-    if (Number.isNaN(val) || val < 0) return res.status(400).json({ error: "Invalid stock" });
+    const raw = Number(stock);
+    const val = Number.isFinite(raw) ? Math.floor(raw) : NaN;
+    if (!Number.isFinite(val) || val < 0) return res.status(400).json({ error: "Invalid stock" });
     existing.stock = val;
   }
   if (image !== undefined) {
@@ -85,8 +95,13 @@ export async function updateProduct(req, res) {
 
 export async function adjustStock(req, res) {
   const { id } = req.params;
-  const delta = Math.trunc(Number(req.body.delta || 0));
-  if (Number.isNaN(delta) || delta === 0) {
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    return res.status(400).json({ error: "Invalid product ID" });
+  }
+
+  const rawDelta = Number(req.body.delta);
+  const delta = Number.isFinite(rawDelta) ? Math.trunc(rawDelta) : NaN;
+  if (!Number.isFinite(delta) || delta === 0) {
     return res.status(400).json({ error: "Valid non-zero stock delta is required" });
   }
 
@@ -103,6 +118,10 @@ export async function adjustStock(req, res) {
 }
 
 export async function deleteProduct(req, res) {
+  if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+    return res.status(400).json({ error: "Invalid product ID" });
+  }
+
   const deleted = await Product.findByIdAndDelete(req.params.id);
   if (!deleted) {
     return res.status(404).json({ error: "Product not found" });
